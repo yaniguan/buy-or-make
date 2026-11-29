@@ -49,6 +49,7 @@ buy-or-make/
 │   ├── canonical.py                      # Canonical JSON, SHA-256, atomic downloads & RDKit desalting
 │   ├── cli.py                            # CLI entry point (rank, filter, export-schema, sources)
 │   ├── cost.py                           # Mass-normalized USD/g offer & leaf-only route cost logic
+│   ├── fast_router.py                    # O(1) dual-key FastStockCatalog & vectorized [N, M=512] CVaR router
 │   ├── handoff.py                        # L5 -> L0/L5 adapters (assayfold Record & labshift release times)
 │   ├── open_corpora.py                   # Checksummed 2024-2026 open stock, compound & reaction adapters
 │   ├── rank.py                           # cost_aware_rank, evaluate_candidates, filter_proposals

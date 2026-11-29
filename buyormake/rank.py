@@ -5,12 +5,15 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import TYPE_CHECKING, Iterable, Optional
 
 import httpx
 
+if TYPE_CHECKING:
+    from .fast_router import FastStockCatalog
+
 from .cache import DEFAULT_CACHE_PATH, DEFAULT_ONLINE_TTL_SECONDS, ResponseCache
-from .canonical import normalize_smiles
+from .canonical import NormalizedMol, normalize_smiles
 from .cost import (
     cheapest_offer_for_target,
     estimate_route_cost_bounds,
@@ -249,6 +252,7 @@ def evaluate_candidates(
     origin_override: Optional[OriginLiteral] = None,
     retro_star_max_expansions: int = 90,
     http_client: Optional[httpx.Client] = None,
+    fast_stock: Optional["FastStockCatalog"] = None,
 ) -> tuple[list[RankResult], list[AvailabilityRecord]]:
     """Evaluate candidates and return `(sorted RankResults, AvailabilityRecords in input order)`."""
     effective_ttl = (
@@ -271,7 +275,12 @@ def evaluate_candidates(
         if stock_paths is not None
         else [p for p in _DEFAULT_STOCK_FILES if p.exists()]
     )
-    local_stock = LocalStockBackend(resolved_stock) if "local_stock" in backends else None
+    owns_local_stock = fast_stock is None
+    local_stock: Optional[LocalStockBackend | "FastStockCatalog"] = (
+        fast_stock
+        if fast_stock is not None
+        else (LocalStockBackend(resolved_stock) if "local_stock" in backends else None)
+    )
     pubchem = (
         PubChemVendorBackend(cache, offline=offline, client=http_client)
         if "pubchem" in backends
@@ -283,17 +292,25 @@ def evaluate_candidates(
 
     exact_offer_cache: dict[str, list[Offer]] = {}
     leaf_offer_cache: dict[str, list[Offer]] = {}
-    offer_mol_weights: dict[str, float] = (
-        local_stock.known_mol_weights() if local_stock is not None else {}
-    )
+    offer_mol_weights: dict[str, float] = {}
+
+    def _sync_offer_mws(offs: Iterable[Offer]) -> None:
+        if local_stock is None:
+            return
+        for off in offs:
+            if off.inchikey not in offer_mol_weights:
+                mw_val = local_stock.mol_weight_for_inchikey(off.inchikey)
+                if mw_val is not None:
+                    offer_mol_weights[off.inchikey] = mw_val
 
     def lookup_exact_offers(inchikey: str, canonical_smiles: str) -> list[Offer]:
         if inchikey in exact_offer_cache:
             return exact_offer_cache[inchikey]
         found: list[Offer] = []
         if local_stock is not None:
-            found.extend(local_stock.lookup(inchikey))
-            offer_mol_weights.update(local_stock.known_mol_weights())
+            local_offs = local_stock.lookup(inchikey)
+            found.extend(local_offs)
+            _sync_offer_mws(local_offs)
         if pubchem is not None:
             found.extend(pubchem.lookup(inchikey, canonical_smiles))
         exact_offer_cache[inchikey] = found
@@ -309,12 +326,11 @@ def evaluate_candidates(
         if not found and desalt_fallback:
             # Neutral retrosynthetic leaf -> pharmaceutical salt/hydrate stock equivalent
             if local_stock is not None and (lnm is None or not lnm.has_permanent_charge):
-                found.extend(
-                    purchasable_offers(
-                        local_stock.lookup_parent_equivalents(inchikey, exclude_inchikey=inchikey)
-                    )
+                salt_leaf_offs = local_stock.lookup_parent_equivalents(
+                    inchikey, exclude_inchikey=inchikey
                 )
-                offer_mol_weights.update(local_stock.known_mol_weights())
+                _sync_offer_mws(salt_leaf_offs)
+                found.extend(purchasable_offers(salt_leaf_offs))
             # Salt/hydrate leaf -> desalted neutral parent or sibling salt stock
             if not found and lnm is not None and (
                 "." in lnm.canonical_smiles
@@ -328,12 +344,11 @@ def evaluate_candidates(
                         lookup_exact_offers(p_nm.inchikey, p_nm.canonical_smiles)
                     )
                     if not found and local_stock is not None:
-                        found = purchasable_offers(
-                            local_stock.lookup_parent_equivalents(
-                                p_nm.inchikey, exclude_inchikey=inchikey
-                            )
+                        sib_offs = local_stock.lookup_parent_equivalents(
+                            p_nm.inchikey, exclude_inchikey=inchikey
                         )
-                        offer_mol_weights.update(local_stock.known_mol_weights())
+                        _sync_offer_mws(sib_offs)
+                        found = purchasable_offers(sib_offs)
         leaf_offer_cache[inchikey] = found
         return found
 
@@ -348,7 +363,29 @@ def evaluate_candidates(
                 if (candidate_names is not None and idx < len(candidate_names))
                 else None
             )
-            nm = normalize_smiles(raw, desalt=False)
+            nm: Optional[NormalizedMol] = None
+            if fast_stock is not None and not include_scores and isinstance(raw, str):
+                raw_s = raw.strip()
+                fs_ik = fast_stock._ik_by_smiles.get(raw_s)
+                if fs_ik is not None:
+                    fs_ent = fast_stock._entries_by_ik.get(fs_ik)
+                    if (
+                        fs_ent is not None
+                        and fs_ent.purchasable
+                        and fs_ent.canonical_smiles is not None
+                        and fs_ent.formula is not None
+                        and fs_ent.mol_weight is not None
+                    ):
+                        nm = NormalizedMol(
+                            canonical_smiles=fs_ent.canonical_smiles,
+                            inchikey=fs_ent.inchikey,
+                            formula=fs_ent.formula,
+                            mol_weight=fs_ent.mol_weight,
+                            has_permanent_charge=fs_ent.has_permanent_charge,
+                            mol=None,
+                        )
+            if nm is None:
+                nm = normalize_smiles(raw, desalt=False)
             if nm is None:
                 results.append(
                     RankResult(
@@ -402,7 +439,7 @@ def evaluate_candidates(
                                 parent_offers = local_stock.lookup_parent_equivalents(
                                     parent_nm.inchikey, exclude_inchikey=nm.inchikey
                                 )
-                                offer_mol_weights.update(local_stock.known_mol_weights())
+                                _sync_offer_mws(parent_offers)
                             if purchasable_offers(parent_offers) or (not offers and parent_offers):
                                 offers = parent_offers
                                 inchikey_match = "salt_equivalent"
@@ -414,7 +451,7 @@ def evaluate_candidates(
                         salt_offers = local_stock.lookup_parent_equivalents(
                             nm.inchikey, exclude_inchikey=nm.inchikey
                         )
-                        offer_mol_weights.update(local_stock.known_mol_weights())
+                        _sync_offer_mws(salt_offers)
                         if purchasable_offers(salt_offers) or (not offers and salt_offers):
                             offers = salt_offers
                             inchikey_match = "salt_equivalent"
@@ -491,23 +528,43 @@ def evaluate_candidates(
 
                 if purchasable:
                     status = "buyable"
-                    best_price = cheapest_offer_for_target(
-                        purchasable,
-                        currency=currency,
-                        target_mol_weight=nm.mol_weight,
-                        target_inchikey=nm.inchikey,
-                        offer_mol_weights=offer_mol_weights,
-                        max_pack_grams=max_pack_g,
+                    fs_ent_hit = (
+                        fast_stock._entries_by_ik.get(nm.inchikey)
+                        if (
+                            fast_stock is not None
+                            and inchikey_match == "exact"
+                            and currency == "USD"
+                        )
+                        else None
                     )
-                    min_outlay_cost, _, moq_pack_g = min_outlay_for_offers(
-                        purchasable,
-                        currency=currency,
-                        required_grams=target_scale_g,
-                        target_mol_weight=nm.mol_weight,
-                        target_inchikey=nm.inchikey,
-                        offer_mol_weights=offer_mol_weights,
-                    )
-                    lead_time_days = _min_offer_lead_days(purchasable)
+                    if (
+                        fs_ent_hit is not None
+                        and len(purchasable) == len(fs_ent_hit.purchasable)
+                        and max_pack_g is None
+                        and abs(target_scale_g - 1.0) <= 1e-12
+                    ):
+                        best_price = fs_ent_hit.best_price_usd
+                        min_outlay_cost = fs_ent_hit.outlay_1g_usd
+                        moq_pack_g = fs_ent_hit.moq_pack_1g_g
+                        lead_time_days = fs_ent_hit.min_lead_days
+                    else:
+                        best_price = cheapest_offer_for_target(
+                            purchasable,
+                            currency=currency,
+                            target_mol_weight=nm.mol_weight,
+                            target_inchikey=nm.inchikey,
+                            offer_mol_weights=offer_mol_weights,
+                            max_pack_grams=max_pack_g,
+                        )
+                        min_outlay_cost, _, moq_pack_g = min_outlay_for_offers(
+                            purchasable,
+                            currency=currency,
+                            required_grams=target_scale_g,
+                            target_mol_weight=nm.mol_weight,
+                            target_inchikey=nm.inchikey,
+                            offer_mol_weights=offer_mol_weights,
+                        )
+                        lead_time_days = _min_offer_lead_days(purchasable)
                     est_cost = None
                     cost_complete = False
                     n_steps = 0
@@ -778,7 +835,7 @@ def evaluate_candidates(
             )
     finally:
         cache.close()
-        if local_stock is not None:
+        if local_stock is not None and owns_local_stock:
             local_stock.close()
         if pubchem is not None:
             pubchem.close()

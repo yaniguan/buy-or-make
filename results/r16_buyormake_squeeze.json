@@ -1,0 +1,135 @@
+{
+  "benchmark_schema": "buy-or-make/r16-squeeze/v1",
+  "round": "R16",
+  "repository": "buy-or-make",
+  "environment": {
+    "python": "3.13.13",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "AMD64 Family 26 Model 96 Stepping 0, AuthenticAMD",
+    "numpy": "2.4.6",
+    "rdkit": "2026.03.5"
+  },
+  "stock_index_benchmark_10k": {
+    "n_queries": 10000,
+    "catalog_unique_compounds": 2452,
+    "catalog_total_offers": 29424,
+    "catalog_priced_mass_offers": 28425,
+    "pareto_frontier_surviving_offers": 11626,
+    "pareto_dominated_skus_pruned_pct": 59.1,
+    "vendors": [
+      "Enamine",
+      "Mcule",
+      "ZINC",
+      "eMolecules"
+    ],
+    "index_compile_ms": 2129.46,
+    "before_sqlite_local_stock": {
+      "total_ms": 29454.36,
+      "queries_per_sec": 339.5,
+      "us_per_query": 2945.44
+    },
+    "before_inmemory_tsv_local_stock": {
+      "total_ms": 6714.66,
+      "queries_per_sec": 1489.3,
+      "us_per_query": 671.47
+    },
+    "after_fast_stock_cold_stream": {
+      "total_ms": 531.76,
+      "queries_per_sec": 18805.6,
+      "us_per_query": 53.18,
+      "speedup_vs_sqlite_x": 55.39,
+      "speedup_vs_tsv_x": 12.63
+    },
+    "after_fast_stock_warm_stream": {
+      "total_ms": 212.88,
+      "queries_per_sec": 46974.4,
+      "us_per_query": 21.29,
+      "speedup_vs_sqlite_x": 138.36,
+      "speedup_vs_tsv_x": 31.54
+    },
+    "after_fast_stock_batch_10k": {
+      "total_ms": 49.23,
+      "queries_per_sec": 203138.5,
+      "us_per_query": 4.92,
+      "speedup_vs_sqlite_x": 598.33,
+      "speedup_vs_tsv_x": 136.4
+    },
+    "evaluate_candidates_1k_triage": {
+      "before_candidates_per_sec": 281.6,
+      "after_candidates_per_sec": 985.5,
+      "speedup_x": 3.5
+    },
+    "exact_match_and_price_parity": {
+      "queries_verified": 10000,
+      "mismatches": 0,
+      "parity_rate": 1.0
+    }
+  },
+  "stochastic_route_rollout_benchmark": {
+    "n_routes_64": {
+      "n_routes": 64,
+      "m_rollouts": 512,
+      "total_tree_world_evals": 32768,
+      "scalar_before_ms": 901.075,
+      "scalar_before_routes_per_sec": 71.03,
+      "numpy_simd_e2e_after_ms": 54.989,
+      "numpy_simd_e2e_routes_per_sec": 1163.88,
+      "numpy_simd_e2e_world_evals_per_sec": 595905.3,
+      "numpy_simd_e2e_speedup_x": 16.39,
+      "numpy_simd_rollout_ms": 32.945,
+      "numpy_simd_rollout_routes_per_sec": 1942.61,
+      "numpy_simd_rollout_speedup_x": 27.35,
+      "max_cvar_95_abs_diff": 0.0,
+      "gate_verdict_parity_rate": 1.0,
+      "pytorch_tensor_ms": 26.493,
+      "pytorch_tensor_routes_per_sec": 2415.71
+    },
+    "n_routes_256": {
+      "n_routes": 256,
+      "m_rollouts": 512,
+      "total_tree_world_evals": 131072,
+      "scalar_before_ms": 3768.201,
+      "scalar_before_routes_per_sec": 67.94,
+      "numpy_simd_e2e_after_ms": 246.797,
+      "numpy_simd_e2e_routes_per_sec": 1037.29,
+      "numpy_simd_e2e_world_evals_per_sec": 531091.9,
+      "numpy_simd_e2e_speedup_x": 15.27,
+      "numpy_simd_rollout_ms": 129.845,
+      "numpy_simd_rollout_routes_per_sec": 1971.57,
+      "numpy_simd_rollout_speedup_x": 29.02,
+      "max_cvar_95_abs_diff": 0.0,
+      "gate_verdict_parity_rate": 1.0,
+      "pytorch_tensor_ms": 132.877,
+      "pytorch_tensor_routes_per_sec": 1926.59
+    },
+    "n_routes_1000": {
+      "n_routes": 1000,
+      "m_rollouts": 512,
+      "total_tree_world_evals": 512000,
+      "scalar_before_ms": 13338.566,
+      "scalar_before_routes_per_sec": 74.97,
+      "numpy_simd_e2e_after_ms": 947.317,
+      "numpy_simd_e2e_routes_per_sec": 1055.61,
+      "numpy_simd_e2e_world_evals_per_sec": 540474.1,
+      "numpy_simd_e2e_speedup_x": 14.08,
+      "numpy_simd_rollout_ms": 541.432,
+      "numpy_simd_rollout_routes_per_sec": 1846.96,
+      "numpy_simd_rollout_speedup_x": 24.64,
+      "max_cvar_95_abs_diff": 0.0,
+      "gate_verdict_parity_rate": 1.0,
+      "pytorch_tensor_ms": 543.337,
+      "pytorch_tensor_routes_per_sec": 1840.48
+    }
+  },
+  "cvar_campaign_decision_benchmark": {
+    "n_scenarios": 240,
+    "oracle_rollouts_per_scenario": 20000,
+    "fast_rollouts_per_scenario": 512,
+    "naive_nominal_decision_accuracy": 0.0,
+    "chance_constrained_m512_decision_accuracy": 0.9292,
+    "naive_doomed_step1_launches": 240,
+    "naive_doomed_step1_launch_rate": 1.0,
+    "chance_constrained_m512_doomed_step1_launches": 16,
+    "chance_constrained_m512_doomed_step1_launch_rate": 0.0667
+  }
+}
