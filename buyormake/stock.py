@@ -186,6 +186,8 @@ class LocalStockBackend:
                 )
 
     def _load_delimited(self, path: Path, delimiter: str) -> None:
+        default_uri = path.resolve().as_uri()
+        default_ts = utc_now()
         with path.open("r", encoding="utf-8", newline="") as f:
             reader = csv.DictReader(f, delimiter=delimiter)
             for row in reader:
@@ -225,8 +227,8 @@ class LocalStockBackend:
                     lead_time_days=_parse_optional_int(row.get("lead_time_days")),
                     in_stock=_parse_optional_bool(row.get("in_stock")),
                     source_id=(row.get("source_id") or "local_stock").strip(),
-                    source_url=(row.get("source_url") or path.resolve().as_uri()).strip(),
-                    fetched_utc=(row.get("fetched_utc") or utc_now()).strip(),
+                    source_url=(row.get("source_url") or default_uri).strip(),
+                    fetched_utc=(row.get("fetched_utc") or default_ts).strip(),
                     license=(row.get("license") or "custom/terms").strip(),
                 )
                 self._add_offer(offer, smiles=raw_smiles, nm=nm, parent_inchikey=parent_ik)
@@ -471,13 +473,20 @@ class LocalStockBackend:
             if off.inchikey not in excluded
         ]
         if self._sqlite_tables:
+            # ASCII '-' is 0x2D and '.' is 0x2E: range query uses B-tree index on inchikey
             sq_offs = self._query_sqlite(
-                '"inchikey" LIKE ?',
-                (f"{conn14}-%",),
+                '"inchikey" >= ? AND "inchikey" < ?',
+                (f"{conn14}-", f"{conn14}."),
                 conn14,
             )
             offers.extend(off for off in sq_offs if off.inchikey not in excluded)
         return offers
+
+    def to_fast_catalog(self):
+        """Compile an O(1) dual-key `FastStockCatalog` from this backend."""
+        from .fast_router import FastStockCatalog
+
+        return FastStockCatalog.from_backend(self)
 
     def mol_weight_for_inchikey(self, inchikey: str) -> Optional[float]:
         with self._sqlite_lock:

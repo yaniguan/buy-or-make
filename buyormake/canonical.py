@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -169,14 +170,11 @@ class NormalizedMol:
         return self.inchikey[:14] if len(self.inchikey) >= 14 else self.inchikey
 
 
-def normalize_smiles(smiles: str, *, desalt: bool = False) -> Optional[NormalizedMol]:
-    """Parse and canonicalize SMILES via RDKit. Returns None for invalid/empty input.
+@lru_cache(maxsize=65536)
+def fast_canonical_smiles(smiles: str) -> Optional[str]:
+    """Fast RDKit canonical isomeric SMILES without invoking the IUPAC InChI C library.
 
-    When `desalt=True`, strips pharmaceutical acid/base salts, hydrates, and counterions via
-    `rdMolStandardize.FragmentParent` followed by `Uncharger` so salt forms match neutral
-    parent catalog entries. Permanent ions whose formal charge cannot be neutralized by proton
-    transfer (such as quaternary ammonium or pyridinium salts) retain their counterions so
-    electroneutrality and counterion stoichiometry/molecular weight are preserved.
+    Strips atom-map numbers when present to match `normalize_smiles(..., desalt=False)`.
     """
     if not isinstance(smiles, str):
         return None
@@ -186,7 +184,22 @@ def normalize_smiles(smiles: str, *, desalt: bool = False) -> Optional[Normalize
     mol = Chem.MolFromSmiles(text)
     if mol is None:
         return None
-    if any(atom.GetAtomMapNum() != 0 for atom in mol.GetAtoms()):
+    if ":" in text and any(atom.GetAtomMapNum() != 0 for atom in mol.GetAtoms()):
+        mol = Chem.Mol(mol)
+        for atom in mol.GetAtoms():
+            atom.SetAtomMapNum(0)
+    try:
+        return Chem.MolToSmiles(mol, isomericSmiles=True, canonical=True)
+    except Exception:
+        return None
+
+
+@lru_cache(maxsize=65536)
+def _normalize_smiles_cached(text: str, desalt: bool) -> Optional[NormalizedMol]:
+    mol = Chem.MolFromSmiles(text)
+    if mol is None:
+        return None
+    if ":" in text and any(atom.GetAtomMapNum() != 0 for atom in mol.GetAtoms()):
         mol = Chem.Mol(mol)
         for atom in mol.GetAtoms():
             atom.SetAtomMapNum(0)
@@ -262,3 +275,26 @@ def normalize_smiles(smiles: str, *, desalt: bool = False) -> Optional[Normalize
         has_permanent_charge=has_perm_charge,
         mol=mol,
     )
+
+
+def clear_smiles_caches() -> None:
+    """Clear LRU caches for `normalize_smiles` and `fast_canonical_smiles`."""
+    _normalize_smiles_cached.cache_clear()
+    fast_canonical_smiles.cache_clear()
+
+
+def normalize_smiles(smiles: str, *, desalt: bool = False) -> Optional[NormalizedMol]:
+    """Parse and canonicalize SMILES via RDKit. Returns None for invalid/empty input.
+
+    When `desalt=True`, strips pharmaceutical acid/base salts, hydrates, and counterions via
+    `rdMolStandardize.FragmentParent` followed by `Uncharger` so salt forms match neutral
+    parent catalog entries. Permanent ions whose formal charge cannot be neutralized by proton
+    transfer (such as quaternary ammonium or pyridinium salts) retain their counterions so
+    electroneutrality and counterion stoichiometry/molecular weight are preserved.
+    """
+    if not isinstance(smiles, str):
+        return None
+    text = smiles.strip()
+    if not text:
+        return None
+    return _normalize_smiles_cached(text, bool(desalt))
