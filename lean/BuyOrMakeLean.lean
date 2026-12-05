@@ -68,10 +68,11 @@ theorem firstViolation_none_iff (checks : List (Bool × RegimeViolation)) :
 
 /-! ## 1. Stoichiometric Atom Conservation, Strict Pricing & License Gate -/
 
-/-- Exact 13-channel heavy-atom count vector distinguishing individual halogens `(F, Cl, Br, I)`,
-    main-group coupling elements `(B, P, Si)`, `metal` synthons, and `otherHeavy` elements. -/
+/-- Exact 14-channel atom count vector (`C, H, N, O, F, S, P, Cl, Br, I, B, Si`, `metal`,
+    and `otherHeavy`), distinguishing individual halogens and main-group coupling synthons. -/
 structure AtomVec where
   c          : Nat := 0
+  h          : Nat := 0
   n          : Nat := 0
   o          : Nat := 0
   s          : Nat := 0
@@ -90,6 +91,7 @@ def AtomVec.zero : AtomVec := {}
 
 def AtomVec.add (a b : AtomVec) : AtomVec :=
   { c          := a.c + b.c
+    h          := a.h + b.h
     n          := a.n + b.n
     o          := a.o + b.o
     s          := a.s + b.s
@@ -506,5 +508,267 @@ def bogusTranshalogenSuzuki : MakeOrBuyProposal :=
 #guard moqOutlayPolicyOK none (some 1000) true == false
 #guard moqOutlayPolicyOK (some 4600) (some 1000) true == false
 #guard moqOutlayPolicyOK (some 4600) (some 5000) true == true
+
+/-! ## 5. Retrosynthesis as Backward Theorem Proving over Stoichiometric & Chemoselective Algebras -/
+
+/-- Commutativity of exact stoichiometric `AtomVec` addition. -/
+theorem atomVec_add_comm (a b : AtomVec) : AtomVec.add a b = AtomVec.add b a := by
+  cases a; cases b
+  simp [AtomVec.add, Nat.add_comm]
+
+/-- Associativity of exact stoichiometric `AtomVec` addition. -/
+theorem atomVec_add_assoc (a b c : AtomVec) :
+    AtomVec.add (AtomVec.add a b) c = AtomVec.add a (AtomVec.add b c) := by
+  cases a; cases b; cases c
+  simp [AtomVec.add, Nat.add_assoc]
+
+/-- Right identity of `AtomVec.zero`. -/
+@[simp] theorem atomVec_add_zero (a : AtomVec) : AtomVec.add a AtomVec.zero = a := by
+  cases a
+  simp [AtomVec.add, AtomVec.zero]
+
+/-- Left identity of `AtomVec.zero`. -/
+@[simp] theorem atomVec_zero_add (a : AtomVec) : AtomVec.add AtomVec.zero a = a := by
+  cases a
+  simp [AtomVec.add, AtomVec.zero]
+
+/-- Total heavy-atom count across `C, N, O, F, S, P, Cl, Br, I, B, Si, metal, otherHeavy`. -/
+def AtomVec.heavyCount (v : AtomVec) : Nat :=
+  v.c + v.n + v.o + v.s + v.f + v.cl + v.br + v.i + v.b + v.p + v.si + v.metal + v.otherHeavy
+
+/-- Formal molecular state pairing exact elemental stoichiometry (`atoms`), unprotected reactive
+    functional-group bitmask (`fgMask`), and topological ring count (`rings`). -/
+structure MolState where
+  atoms  : AtomVec
+  fgMask : Nat := 0
+  rings  : Nat := 0
+  deriving DecidableEq, Repr
+
+/-- Test whether functional group bit `g` is unprotected/active in `fgMask`. -/
+def hasFgBit (fgMask g : Nat) : Bool :=
+  ((fgMask >>> g) &&& 1) == 1
+
+/-- Mask (protect) functional group bit `g` by clearing bit `g` (e.g. `Boc` / `TBS` / acetal). -/
+def protectFgBit (fgMask g : Nat) : Nat :=
+  fgMask ^^^ (fgMask &&& (1 <<< g))
+
+/-- Elementary bimolecular reaction step specification checked by the retrosynthetic prover. -/
+structure FormalReactionStep where
+  reactant1     : MolState
+  reactant2     : MolState
+  product       : MolState
+  leavingGroup  : AtomVec
+  targetFg      : Nat
+  targetRank    : Nat
+  competingFg   : Option (Nat × Nat)  -- optional `(g2, rank_g2)` detected on reactants
+  deriving DecidableEq, Repr
+
+/-- Decidable chemoselectivity gate: rejects firing at `targetFg` (`rank = targetRank`) whenever
+    an unprotected competing group `g2` with strictly higher reactivity rank (`targetRank < rank2`)
+    is present on either reactant. -/
+def chemoselectivityOK (s : FormalReactionStep) : Bool :=
+  let combinedMask := s.reactant1.fgMask ||| s.reactant2.fgMask
+  hasFgBit combinedMask s.targetFg &&
+  match s.competingFg with
+  | none => true
+  | some (g2, rank2) =>
+    !(hasFgBit combinedMask g2 && decide (s.targetRank < rank2))
+
+/-- Decidable single-step stoichiometric & chemoselective reaction verifier. -/
+def checkFormalReactionStep (s : FormalReactionStep) : Option RegimeViolation :=
+  firstViolation
+    [ (decide (AtomVec.add s.reactant1.atoms s.reactant2.atoms =
+               AtomVec.add s.product.atoms s.leavingGroup),
+        { repo := "buy-or-make", rule := "reaction_step_atom_conservation",
+          detail := "elementary reaction step violates exact C/H/N/O/F/S/P/Cl/Br/B/Si atom balance" }),
+      (chemoselectivityOK s,
+        { repo := "buy-or-make", rule := "chemoselective_reactivity_order",
+          detail := "unprotected higher-rank competing functional group triggers side reaction" }) ]
+
+/-- Hard retrosynthesis theorem 1 (`reaction_step_atom_conservation`):
+    Every accepted reaction step conserves exact stoichiometry across all atom channels:
+    `a(reactant_1) + a(reactant_2) = a(product) + a(leaving_group)`. -/
+theorem reaction_step_atom_conservation (s : FormalReactionStep)
+    (hok : checkFormalReactionStep s = none) :
+    AtomVec.add s.reactant1.atoms s.reactant2.atoms =
+      AtomVec.add s.product.atoms s.leavingGroup := by
+  unfold checkFormalReactionStep at hok
+  simp only [firstViolation_cons, firstViolation_nil, and_true, decide_eq_true_eq] at hok
+  exact hok.1
+
+/-- Hard retrosynthesis theorem 2 (`chemoselectivity_conflict_denied`):
+    A transform firing at functional group `g_1` (`s.targetFg`) is provably rejected if an
+    unprotected competing group `g_2` with strictly higher reactivity rank (`s.targetRank < rank2`)
+    is present on the reactants (`hasFgBit (r1.fgMask ||| r2.fgMask) g2 = true`). -/
+theorem chemoselectivity_conflict_denied (s : FormalReactionStep) (g2 rank2 : Nat)
+    (hcomp : s.competingFg = some (g2, rank2))
+    (hpresent : hasFgBit (s.reactant1.fgMask ||| s.reactant2.fgMask) g2 = true)
+    (hrank : s.targetRank < rank2) :
+    checkFormalReactionStep s ≠ none := by
+  intro hok
+  unfold checkFormalReactionStep at hok
+  simp only [firstViolation_cons, firstViolation_nil, and_true] at hok
+  rcases hok with ⟨_, hchemo⟩
+  unfold chemoselectivityOK at hchemo
+  simp [hcomp, hpresent, hrank] at hchemo
+
+/-- Inductive multi-step retrosynthetic AND-tree proof certificate rooted at a target molecule
+    and terminating exclusively at purchasable stock building blocks (`stockLeaf`). -/
+inductive RetroProofTree where
+  | stockLeaf (m : MolState) : RetroProofTree
+  | stepNode  (product : MolState) (leaving : AtomVec)
+              (left right : RetroProofTree) : RetroProofTree
+  deriving Repr
+
+/-- Root target molecule synthesized by a `RetroProofTree`. -/
+def RetroProofTree.rootMol : RetroProofTree → MolState
+  | .stockLeaf m => m
+  | .stepNode product _ _ _ => product
+
+/-- Sum of `AtomVec` across all stock building-block leaves of a `RetroProofTree`. -/
+def RetroProofTree.stockAtomsSum : RetroProofTree → AtomVec
+  | .stockLeaf m => m.atoms
+  | .stepNode _ _ left right => AtomVec.add left.stockAtomsSum right.stockAtomsSum
+
+/-- Cumulative sum of `AtomVec` across all leaving groups expelled along internal steps. -/
+def RetroProofTree.leavingAtomsSum : RetroProofTree → AtomVec
+  | .stockLeaf _ => AtomVec.zero
+  | .stepNode _ leaving left right =>
+    AtomVec.add leaving (AtomVec.add left.leavingAtomsSum right.leavingAtomsSum)
+
+/-- Total number of reaction steps in a `RetroProofTree`. -/
+def RetroProofTree.stepCount : RetroProofTree → Nat
+  | .stockLeaf _ => 0
+  | .stepNode _ _ left right => 1 + left.stepCount + right.stepCount
+
+/-- Recursive step-by-step stoichiometric conservation check across the entire synthesis tree. -/
+def RetroProofTree.validStoichiometry : RetroProofTree → Bool
+  | .stockLeaf _ => true
+  | .stepNode product leaving left right =>
+    decide (AtomVec.add left.rootMol.atoms right.rootMol.atoms =
+            AtomVec.add product.atoms leaving) &&
+    left.validStoichiometry &&
+    right.validStoichiometry
+
+/-- Hard retrosynthesis theorem 3 (`synthesis_dag_stock_atom_conservation`):
+    Inductive global conservation law over multi-step retrosynthetic proof trees: if every internal
+    disconnection conserves atoms, then the total atom vector summed over all stock building-block
+    leaves equals the target molecule's atom vector plus all expelled leaving groups! -/
+theorem synthesis_dag_stock_atom_conservation (t : RetroProofTree)
+    (hvalid : t.validStoichiometry = true) :
+    t.stockAtomsSum = AtomVec.add t.rootMol.atoms t.leavingAtomsSum := by
+  induction t with
+  | stockLeaf m =>
+    simp [RetroProofTree.stockAtomsSum, RetroProofTree.rootMol, RetroProofTree.leavingAtomsSum]
+  | stepNode product leaving left right ihL ihR =>
+    simp only [RetroProofTree.validStoichiometry, Bool.and_eq_true, decide_eq_true_eq] at hvalid
+    rcases hvalid with ⟨⟨hstep, hL⟩, hR⟩
+    have eqL := ihL hL
+    have eqR := ihR hR
+    simp only [RetroProofTree.stockAtomsSum, RetroProofTree.rootMol, RetroProofTree.leavingAtomsSum]
+    rw [eqL, eqR]
+    -- Rearrange `(rL + leavL) + (rR + leavR)` into `(rL + rR) + (leavL + leavR)` via AtomVec algebra
+    calc
+      AtomVec.add (AtomVec.add left.rootMol.atoms left.leavingAtomsSum)
+                  (AtomVec.add right.rootMol.atoms right.leavingAtomsSum)
+        = AtomVec.add left.rootMol.atoms
+            (AtomVec.add left.leavingAtomsSum (AtomVec.add right.rootMol.atoms right.leavingAtomsSum)) :=
+          atomVec_add_assoc _ _ _
+      _ = AtomVec.add left.rootMol.atoms
+            (AtomVec.add (AtomVec.add left.leavingAtomsSum right.rootMol.atoms) right.leavingAtomsSum) := by
+          rw [← atomVec_add_assoc left.leavingAtomsSum right.rootMol.atoms right.leavingAtomsSum]
+      _ = AtomVec.add left.rootMol.atoms
+            (AtomVec.add (AtomVec.add right.rootMol.atoms left.leavingAtomsSum) right.leavingAtomsSum) := by
+          rw [atomVec_add_comm left.leavingAtomsSum right.rootMol.atoms]
+      _ = AtomVec.add left.rootMol.atoms
+            (AtomVec.add right.rootMol.atoms (AtomVec.add left.leavingAtomsSum right.leavingAtomsSum)) := by
+          rw [atomVec_add_assoc right.rootMol.atoms left.leavingAtomsSum right.leavingAtomsSum]
+      _ = AtomVec.add (AtomVec.add left.rootMol.atoms right.rootMol.atoms)
+            (AtomVec.add left.leavingAtomsSum right.leavingAtomsSum) := by
+          rw [← atomVec_add_assoc left.rootMol.atoms right.rootMol.atoms _]
+      _ = AtomVec.add (AtomVec.add product.atoms leaving)
+            (AtomVec.add left.leavingAtomsSum right.leavingAtomsSum) := by
+          rw [hstep]
+      _ = AtomVec.add product.atoms
+            (AtomVec.add leaving (AtomVec.add left.leavingAtomsSum right.leavingAtomsSum)) :=
+          atomVec_add_assoc _ _ _
+
+/-- Admissible ceiling lower bound `\lceil \Delta / \Delta_{\max} \rceil` on remaining synthesis
+    steps required to bridge heavy-atom/ring complexity deficit `deficit` when each step contributes
+    at most `deltaMax` net scaffold complexity units. -/
+def atomDeficitStepLowerBound (deficit deltaMax : Nat) : Nat :=
+  if deltaMax == 0 || deficit == 0 then 0
+  else (deficit + deltaMax - 1) / deltaMax
+
+/-- Hard retrosynthesis theorem 4 (`atom_deficit_lower_bound_admissible`):
+    If a target molecule has heavy-atom/ring deficit `\Delta` (`deficit`) beyond the largest stock
+    building block and each reaction step adds at most `\Delta_{\max} > 0` (`deltaMax`) net units
+    so any valid `steps`-step synthesis satisfies `deficit <= steps * deltaMax`, then
+    `atomDeficitStepLowerBound deficit deltaMax <= steps` — proving the heuristic is strictly
+    admissible (never overestimates minimum remaining synthesis depth)! -/
+theorem atom_deficit_lower_bound_admissible (deficit deltaMax steps : Nat)
+    (hdmax : 0 < deltaMax)
+    (hreach : deficit ≤ steps * deltaMax) :
+    atomDeficitStepLowerBound deficit deltaMax ≤ steps := by
+  unfold atomDeficitStepLowerBound
+  have hd0 : (deltaMax == 0) = false := beq_false_of_ne (Nat.ne_of_gt hdmax)
+  cases Nat.eq_zero_or_pos deficit with
+  | inl hz =>
+    simp [hz]
+  | inr hpos =>
+    have hf0 : (deficit == 0) = false := beq_false_of_ne (Nat.ne_of_gt hpos)
+    simp only [hd0, hf0, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    exact ceil_div_le_of_le_mul deficit deltaMax steps hdmax hreach
+
+/-- Zero-false-negative `A*` / `Retro*` depth-budget pruning corollary:
+    If partial path depth `g` plus admissible bound `atomDeficitStepLowerBound deficit deltaMax`
+    exceeds `maxBudgetSteps`, then NO valid completion of `steps` steps (`deficit <= steps * deltaMax`)
+    can finish within `maxBudgetSteps` (`maxBudgetSteps < g + steps` -> `0` false negatives!). -/
+theorem retro_star_pruning_zero_false_negatives
+    (g deficit deltaMax steps maxBudgetSteps : Nat)
+    (hdmax : 0 < deltaMax)
+    (hreach : deficit ≤ steps * deltaMax)
+    (hprune : maxBudgetSteps < g + atomDeficitStepLowerBound deficit deltaMax) :
+    maxBudgetSteps < g + steps := by
+  have hadm := atom_deficit_lower_bound_admissible deficit deltaMax steps hdmax hreach
+  omega
+
+-- Compile-time `#guard` witnesses for backward theorem proving & chemoselectivity
+def demoAmideStepClean : FormalReactionStep :=
+  { reactant1    := { atoms := { c := 7, h := 6, o := 2 }, fgMask := 0b0010 }  -- carboxylic acid (bit 1)
+    reactant2    := { atoms := { c := 6, h := 7, n := 1 }, fgMask := 0b0100 }  -- aniline (bit 2)
+    product      := { atoms := { c := 13, h := 11, n := 1, o := 1 }, fgMask := 0 }
+    leavingGroup := { h := 2, o := 1 }                                          -- H2O expelled
+    targetFg     := 1
+    targetRank   := 5
+    competingFg  := none }
+
+#guard (checkFormalReactionStep demoAmideStepClean).isNone == true
+
+-- Competing unprotected aliphatic primary amine / aldehyde (`g2 = 4, rank = 9 > 5`) -> DENIED
+#guard (checkFormalReactionStep
+         { demoAmideStepClean with
+           reactant1   := { atoms := { c := 7, h := 6, o := 2 }, fgMask := 0b10010 }
+           competingFg := some (4, 9) }).isSome == true
+
+-- Protecting group masks bit 4 (`protectFgBit 0b10010 4 == 0b00010`) -> RESOLVED
+#guard hasFgBit (protectFgBit 0b10010 4) 4 == false
+
+-- 2-step convergent/linear `RetroProofTree` witness conserving C/H/N/O/Br/B across leaves
+def demoTwoStepRetroTree : RetroProofTree :=
+  .stepNode
+    { atoms := { c := 19, h := 15, n := 1, o := 1 } }
+    { h := 2, o := 1 }
+    (.stockLeaf { atoms := { c := 7, h := 6, o := 2 } })
+    (.stepNode
+      { atoms := { c := 12, h := 11, n := 1 } }
+      { h := 2, o := 2, br := 1, b := 1 }
+      (.stockLeaf { atoms := { c := 6, h := 6, n := 1, br := 1 } })
+      (.stockLeaf { atoms := { c := 6, h := 7, o := 2, b := 1 } }))
+
+#guard demoTwoStepRetroTree.validStoichiometry == true
+#guard demoTwoStepRetroTree.stockAtomsSum ==
+       AtomVec.add demoTwoStepRetroTree.rootMol.atoms demoTwoStepRetroTree.leavingAtomsSum
+#guard atomDeficitStepLowerBound 17 6 == 3
 
 end BuyOrMakeLean
