@@ -1,0 +1,61 @@
+{
+  "benchmark_schema": "buy-or-make/formal-retro-100x-prover/v1",
+  "stock_catalog": {
+    "building_blocks_count": 10560,
+    "max_scaffold_heavy_atoms": 11,
+    "max_scaffold_rings": 1
+  },
+  "targets_summary": {
+    "n_targets": 48,
+    "step_depth_range": [
+      3,
+      6
+    ],
+    "protecting_group_targets": 24,
+    "admissible_lower_bound_valid_count": 48,
+    "admissible_false_negatives": 0
+  },
+  "methods": {
+    "unpruned_retro_search": {
+      "n_targets": 48,
+      "solved_count": 24,
+      "solve_rate": 0.5,
+      "atom_balanced_chemoselective_fraction": 1.0,
+      "try_again_pg_repairs_used": 0,
+      "mean_nodes_expanded": 1400.88,
+      "median_nodes_expanded": 1338.0,
+      "total_nodes_expanded": 67242,
+      "mean_wall_clock_ms": 58.179,
+      "total_wall_clock_seconds": 2.7926
+    },
+    "formal_prover_without_try_again_pg": {
+      "n_targets": 48,
+      "solved_count": 24,
+      "solve_rate": 0.5,
+      "atom_balanced_chemoselective_fraction": 1.0,
+      "try_again_pg_repairs_used": 0,
+      "mean_nodes_expanded": 2.58,
+      "median_nodes_expanded": 2.0,
+      "total_nodes_expanded": 124,
+      "mean_wall_clock_ms": 0.295,
+      "total_wall_clock_seconds": 0.0142
+    },
+    "formal_prover_with_try_again_5_pg": {
+      "n_targets": 48,
+      "solved_count": 48,
+      "solve_rate": 1.0,
+      "atom_balanced_chemoselective_fraction": 1.0,
+      "try_again_pg_repairs_used": 24,
+      "mean_nodes_expanded": 4.08,
+      "median_nodes_expanded": 4.0,
+      "total_nodes_expanded": 196,
+      "mean_wall_clock_ms": 0.452,
+      "total_wall_clock_seconds": 0.0217
+    }
+  },
+  "speedups": {
+    "node_expansion_speedup_vs_unpruned": 343.35,
+    "wall_clock_speedup_vs_unpruned": 128.69,
+    "verified_proof_trees": 48
+  }
+}
