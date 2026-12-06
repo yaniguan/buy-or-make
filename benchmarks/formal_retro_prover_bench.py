@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out",
         type=Path,
-        default=REPO_ROOT / "results" / "formal_retro_100x_prover.json",
+        default=REPO_ROOT / "results" / "formal_retro_prover.json",
         help="Path to write JSON benchmark report.",
     )
     args = parser.parse_args(argv)
