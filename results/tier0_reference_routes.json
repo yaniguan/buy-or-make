@@ -1,0 +1,33 @@
+{
+  "overall": {
+    "n": 3000,
+    "failed_any": 2,
+    "tier0_valid_rate": 0.9993,
+    "skipped_forward_lookup": 3000,
+    "balance_fail_rate": 0.0007,
+    "chemoselectivity_fail_rate": 0.0,
+    "forward_lookup_fail_rate": 0.0
+  },
+  "by_dataset": {
+    "paroutes_n1": {
+      "n": 1500,
+      "failed_any": 1,
+      "tier0_valid_rate": 0.9993,
+      "skipped_forward_lookup": 1500,
+      "balance_fail_rate": 0.0007,
+      "chemoselectivity_fail_rate": 0.0,
+      "forward_lookup_fail_rate": 0.0
+    },
+    "paroutes_n5": {
+      "n": 1500,
+      "failed_any": 1,
+      "tier0_valid_rate": 0.9993,
+      "skipped_forward_lookup": 1500,
+      "balance_fail_rate": 0.0007,
+      "chemoselectivity_fail_rate": 0.0,
+      "forward_lookup_fail_rate": 0.0
+    }
+  },
+  "note": "Tier-0 gates on PaRoutes reference routes (forward_lookup skipped: no reaction index committed). STR-vs-Tier-0 on planner-solved routes needs the solved-route dumps and the indexed corpus.",
+  "n_routes": 3000
+}

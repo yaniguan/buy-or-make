@@ -9,7 +9,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Mapping, Optional
+from typing import Callable, Iterable, Mapping, Optional
 
 from rdkit import Chem
 from rdkit.Chem import rdChemReactions
@@ -1089,6 +1089,34 @@ class _AndNode:
     min_steps: int = 1
 
 
+
+def _preferred_fingerprints(smiles_iter) -> list:
+    """Morgan (ECFP4) fingerprints for the preferred starting-material set, for V0 biasing."""
+    from rdkit.Chem import AllChem
+    fps = []
+    for s in smiles_iter or ():
+        nm = normalize_smiles(s)
+        if nm is None:
+            continue
+        m = Chem.MolFromSmiles(nm.canonical_smiles)
+        if m is not None:
+            fps.append(AllChem.GetMorganFingerprintAsBitVect(m, 2, nBits=2048))
+    return fps
+
+
+def _preferred_distance(nm, preferred_fps: list) -> float:
+    """1 - max Tanimoto from a node to the preferred set (0 when identical, 1 when far)."""
+    from rdkit import DataStructs
+    from rdkit.Chem import AllChem
+    if not preferred_fps:
+        return 1.0
+    m = Chem.MolFromSmiles(nm.canonical_smiles)
+    if m is None:
+        return 1.0
+    fp = AllChem.GetMorganFingerprintAsBitVect(m, 2, nBits=2048)
+    return 1.0 - max(DataStructs.BulkTanimotoSimilarity(fp, preferred_fps))
+
+
 class RetroStarPlanner:
     """Chen et al. (ICML 2020) `Retro*` best-first AND-OR retrosynthesis planner.
 
@@ -1106,6 +1134,9 @@ class RetroStarPlanner:
         top_k_routes: int = 5,
         use_extended_templates: bool = True,
         scscore_weights: Path | str = DEFAULT_SCSCORE_WEIGHTS,
+        preferred_inchikeys: Optional[set[str]] = None,
+        preferred_smiles: Optional[Iterable[str]] = None,
+        preferred_weight: float = 0.0,
     ) -> None:
         self.max_expansions = max(1, int(max_expansions))
         self.max_branch_per_node = max(1, int(max_branch_per_node))
@@ -1114,6 +1145,12 @@ class RetroStarPlanner:
         self.use_extended_templates = bool(use_extended_templates)
         self.scscore_weights = Path(scscore_weights)
         self._ext_templates = _get_compiled_ext_templates() if self.use_extended_templates else []
+        # Tango-style constrained search (#43): bias V0 toward a preferred starting-material set
+        # by adding a fingerprint-distance penalty. Zero weight leaves the planner unchanged.
+        self.preferred_inchikeys = set(preferred_inchikeys or ())
+        self.preferred_weight = float(preferred_weight)
+        self._preferred_fps = _preferred_fingerprints(preferred_smiles) if (
+            preferred_smiles and self.preferred_weight > 0.0) else []
 
     def expand_extended_smarts(
         self,
@@ -1242,6 +1279,8 @@ class RetroStarPlanner:
             val = sc_term + sa_term
         else:
             val = max(0.0, ((sa or 2.5) - 1.7) * 0.35)
+        if self.preferred_weight > 0.0 and self._preferred_fps:
+            val += self.preferred_weight * _preferred_distance(nm, self._preferred_fps)
         v0_cache[nm.inchikey] = round(val, 6)
         return v0_cache[nm.inchikey]
 
