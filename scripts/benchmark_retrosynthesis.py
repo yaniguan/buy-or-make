@@ -56,6 +56,7 @@ from buyormake.open_corpora import (  # noqa: E402
     load_synplanner_targets,
     parse_paroutes_route_tree,
 )
+from buyormake.priced_track import SplitStocks, TargetRoute, compare_stock_configs  # noqa: E402
 from buyormake.retro_star import EXTENDED_RETRO_STAR_TEMPLATES, RetroStarPlanner  # noqa: E402
 from buyormake.routes import (  # noqa: E402
     RETRO_TEMPLATES,
@@ -587,6 +588,55 @@ def _eval_baseline_1step_lookup_2step_smarts(
     return routes
 
 
+def _zero_step_route(smiles: str, inchikey: str) -> Route:
+    """Route for a target that is itself in stock, so both stock tracks score the same dump."""
+    return Route(
+        target_inchikey=inchikey,
+        n_steps=0,
+        steps=[],
+        leaves=[smiles],
+        leaves_purchasable=[True],
+        method="stock_only",
+        est_cost_method="none",
+        est_cost_complete=False,
+    )
+
+
+def _best_partial_route(routes: list[Route]) -> Optional[Route]:
+    scored = [r for r in routes if r.leaves_purchasable]
+    if not scored:
+        return None
+    return max(scored, key=lambda r: sum(1 for x in r.leaves_purchasable if x) / len(r.leaves_purchasable))
+
+
+def write_route_dump(path: Path, per_method_records: dict[str, list[dict[str, Any]]]) -> int:
+    """Write one JSONL row per (method, target) with the scored route, for offline re-scoring."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    n = 0
+    with path.open("w", encoding="utf-8") as fh:
+        for method, records in per_method_records.items():
+            for r in records:
+                route = r.get("route")
+                row = {
+                    "method": method,
+                    "dataset": r["dataset"],
+                    "target_smiles": r["smiles"],
+                    "target_inchikey": r["inchikey"],
+                    "solved": r["solved"],
+                    "route": route.model_dump(mode="json") if route is not None else None,
+                }
+                fh.write(json.dumps(row, sort_keys=True) + "\n")
+                n += 1
+    return n
+
+
+def _target_routes(records: list[dict[str, Any]]) -> list[TargetRoute]:
+    return [
+        TargetRoute(split=r["dataset"], target_smiles=r["smiles"], route=r.get("route"))
+        for r in records
+    ]
+
+
 def _summarize_method_runs(records: list[dict[str, Any]]) -> dict[str, Any]:
     n = len(records)
     if n == 0:
@@ -737,7 +787,11 @@ def run_full_benchmark(
     uspto50k_test_n: int = 500,
     retro_star_expansions: int = 120,
     seed: int = 20261127,
+    priced_stock: Optional[Path] = None,
+    route_dump: Optional[Path] = None,
 ) -> dict[str, Any]:
+    if priced_stock is not None and not priced_stock.is_file():
+        raise FileNotFoundError(f"priced stock file not found: {priced_stock}")
     manifest = _ensure_artifacts(corpora_dir)
 
     targets_n1, tagged_n1, sampled_trees_n1, total_trees_n1 = _sample_paroutes_targets(
@@ -843,6 +897,7 @@ def run_full_benchmark(
                     "n_steps": 0 if in_stock else None,
                     "leaf_completeness": 1.0 if in_stock else 0.0,
                     "time_ms": dt_stock,
+                    "route": _zero_step_route(smi, ik) if in_stock else None,
                 }
             )
 
@@ -856,6 +911,7 @@ def run_full_benchmark(
                         "n_steps": 0,
                         "leaf_completeness": 1.0,
                         "time_ms": (time.perf_counter() - t1) * 1000.0,
+                        "route": _zero_step_route(smi, ik),
                     }
                 )
             else:
@@ -874,6 +930,7 @@ def run_full_benchmark(
                             "n_steps": br.n_steps,
                             "leaf_completeness": lcomp,
                             "time_ms": dt_b,
+                            "route": br,
                         }
                     )
                 else:
@@ -893,6 +950,7 @@ def run_full_benchmark(
                             "n_steps": None,
                             "leaf_completeness": best_partial,
                             "time_ms": dt_b,
+                            "route": _best_partial_route(b_routes),
                         }
                     )
 
@@ -912,6 +970,7 @@ def run_full_benchmark(
                             "n_steps": 0,
                             "leaf_completeness": 1.0,
                             "time_ms": (time.perf_counter() - ts) * 1000.0,
+                            "route": _zero_step_route(smi, ik),
                         }
                     )
                     continue
@@ -940,6 +999,7 @@ def run_full_benchmark(
                             "n_steps": best_r.n_steps,
                             "leaf_completeness": lcomp,
                             "time_ms": dt_rs,
+                            "route": best_r,
                         }
                     )
                 else:
@@ -959,8 +1019,32 @@ def run_full_benchmark(
                             "n_steps": None,
                             "leaf_completeness": best_partial,
                             "time_ms": dt_rs,
+                            "route": _best_partial_route(rs_routes),
                         }
                     )
+
+        # Priced stock track (#44): same planner, same routes, re-scored under the open
+        # stopping stocks and under a local priced catalog. Null prices stay null.
+        priced_track: Optional[dict[str, Any]] = None
+        if priced_stock is not None:
+            priced_backend = LocalStockBackend([priced_stock])
+            try:
+                open_cfg = SplitStocks(
+                    {ds: (lambda k, fn=fn: fn(k, "")) for ds, fn in lookup_fns.items()}
+                )
+                priced_track = {
+                    "method": HEADLINE_METHOD,
+                    "open_stock": "per-split open stopping stock (no prices)",
+                    "priced_stock_file": priced_stock.name,
+                    "priced_stock_sha256": file_sha256(priced_stock),
+                    **compare_stock_configs(
+                        _target_routes(per_method_records[HEADLINE_METHOD]),
+                        open_cfg,
+                        priced_backend.lookup,
+                    ),
+                }
+            finally:
+                priced_backend.close()
 
         uspto50k_single_step = _evaluate_uspto50k_single_step_topk(
             corpora_dir / "syntheseus_uspto_50k" / "uspto50k.zip",
@@ -976,6 +1060,9 @@ def run_full_benchmark(
         rxn_uspto_strict.close()
         rxn_upper.close()
         rxn_uspto_single.close()
+
+    if route_dump is not None:
+        write_route_dump(route_dump, per_method_records)
 
     overall_summary = {m: _summarize_method_runs(per_method_records[m]) for m in method_names}
 
@@ -1062,6 +1149,26 @@ def run_full_benchmark(
         },
     }
 
+    multi_step: dict[str, Any] = {
+        "headline_method": HEADLINE_METHOD,
+        "n_core_smarts_templates": N_CORE_TEMPLATES,
+        "n_extended_smarts_templates": N_EXT_TEMPLATES,
+        "n_targets_total": len(all_targets),
+        "target_counts_by_dataset": {
+            "paroutes_n1": len(targets_n1),
+            "paroutes_n5": len(targets_n5),
+            "synplanner_sascore": len(targets_sp),
+        },
+        "index_hygiene": index_hygiene,
+        "overall": overall_summary,
+        "by_dataset": by_dataset,
+        "by_paroutes_depth": by_paroutes_depth,
+        "paroutes_convergent_subset": convergent_summary,
+        "by_sascore_band": by_sa_band,
+    }
+    if priced_track is not None:
+        multi_step["priced_stock_track"] = priced_track
+
     return {
         "benchmark_schema": "buy-or-make/retrosynthesis-benchmark/v1",
         "seed": seed,
@@ -1073,23 +1180,7 @@ def run_full_benchmark(
             "processor": platform.processor() or platform.machine(),
         },
         "datasets": manifest,
-        "multi_step_benchmark": {
-            "headline_method": HEADLINE_METHOD,
-            "n_core_smarts_templates": N_CORE_TEMPLATES,
-            "n_extended_smarts_templates": N_EXT_TEMPLATES,
-            "n_targets_total": len(all_targets),
-            "target_counts_by_dataset": {
-                "paroutes_n1": len(targets_n1),
-                "paroutes_n5": len(targets_n5),
-                "synplanner_sascore": len(targets_sp),
-            },
-            "index_hygiene": index_hygiene,
-            "overall": overall_summary,
-            "by_dataset": by_dataset,
-            "by_paroutes_depth": by_paroutes_depth,
-            "paroutes_convergent_subset": convergent_summary,
-            "by_sascore_band": by_sa_band,
-        },
+        "multi_step_benchmark": multi_step,
         "uspto_50k_single_step": uspto50k_single_step,
     }
 
@@ -1283,13 +1374,34 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="Directory for gitignored SQLite benchmark indexes.",
     )
     parser.add_argument(
+        "--priced-stock",
+        type=Path,
+        default=None,
+        help=(
+            "Local priced stock file (.tsv/.csv/.jsonl/.sqlite with price, currency, pack_size "
+            "columns). When set, re-scores the headline routes under the open stock and this "
+            "priced stock and reports multi_step_benchmark.priced_stock_track."
+        ),
+    )
+    parser.add_argument(
+        "--route-dump",
+        type=Path,
+        default=None,
+        help="Write per-(method, target) routes as JSONL so stock tracks can be re-scored offline.",
+    )
+    parser.add_argument(
         "--update-readme",
         action="store_true",
         help="Update README.md benchmark tables from the generated JSON.",
     )
     args = parser.parse_args(argv)
 
-    report = run_full_benchmark(corpora_dir=args.corpora_dir, cache_dir=args.cache_dir)
+    report = run_full_benchmark(
+        corpora_dir=args.corpora_dir,
+        cache_dir=args.cache_dir,
+        priced_stock=args.priced_stock,
+        route_dump=args.route_dump,
+    )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Wrote benchmark report -> {args.out}")
