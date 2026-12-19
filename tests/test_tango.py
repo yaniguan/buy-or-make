@@ -68,3 +68,22 @@ def test_planner_preferred_penalty_raises_v0_for_far_nodes():
     nm_pref = normalize_smiles("CC(=O)O")
     assert biased._compute_v0_heuristic(nm_pref, {}) == pytest.approx(
         base._compute_v0_heuristic(nm_pref, {}), abs=1e-6)
+
+
+def test_preferred_inchikeys_biases_v0_without_preferred_smiles():
+    """Issue #50: RetroStarPlanner(preferred_inchikeys=...) must bias V0 rather than silently no-op."""
+    from buyormake.canonical import normalize_smiles
+    from buyormake.retro_star import RetroStarPlanner
+
+    acetic = normalize_smiles("CC(=O)O")
+    naph = normalize_smiles("c1ccc2ccccc2c1")
+    base_planner = RetroStarPlanner()
+    ik_planner = RetroStarPlanner(preferred_inchikeys={acetic.inchikey}, preferred_weight=2.0)
+
+    v0_naph_base = base_planner._compute_v0_heuristic(naph, {})
+    v0_naph_biased = ik_planner._compute_v0_heuristic(naph, {})
+    assert abs((v0_naph_biased - v0_naph_base) - 2.0) < 1e-6
+
+    v0_acetic_base = base_planner._compute_v0_heuristic(acetic, {})
+    v0_acetic_biased = ik_planner._compute_v0_heuristic(acetic, {})
+    assert abs(v0_acetic_biased - v0_acetic_base) < 1e-6

@@ -1279,8 +1279,13 @@ class RetroStarPlanner:
             val = sc_term + sa_term
         else:
             val = max(0.0, ((sa or 2.5) - 1.7) * 0.35)
-        if self.preferred_weight > 0.0 and self._preferred_fps:
-            val += self.preferred_weight * _preferred_distance(nm, self._preferred_fps)
+        if self.preferred_weight > 0.0:
+            if self.preferred_inchikeys and nm.inchikey in self.preferred_inchikeys:
+                pass  # Exact designated InChIKey match receives zero penalty.
+            elif self._preferred_fps:
+                val += self.preferred_weight * _preferred_distance(nm, self._preferred_fps)
+            elif self.preferred_inchikeys:
+                val += self.preferred_weight
         v0_cache[nm.inchikey] = round(val, 6)
         return v0_cache[nm.inchikey]
 
