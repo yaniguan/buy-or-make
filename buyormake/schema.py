@@ -585,3 +585,40 @@ def export_json_schema(out_dir: Path | str = "schema") -> list[Path]:
         )
         paths.append(p)
     return paths
+
+
+import re as _re  # noqa: E402
+
+_VAGUE_REAGENT_QUANTITY_PATTERNS: tuple[_re.Pattern[str], ...] = (
+    _re.compile(
+        r"\b(?:a\s+(?:splash|pinch|dash|dab|scoop|drop)|a\s+spatula\s+tip|"
+        r"(?:a\s+few|several)\s+drops|catalytic\s+amount|slight\s+excess|"
+        r"large\s+excess|generous\s+amount|trace\s+amount|minimal\s+amount|"
+        r"enough\s+to\s+(?:cover|submerge)|to\s+taste|as\s+(?:needed|required)|"
+        r"q\.?s\.?|unmeasured)\b",
+        _re.IGNORECASE,
+    ),
+)
+
+
+def detect_vague_reagent_quantity(text: str) -> str | None:
+    """Return the first unquantified reagent phrase matching fuzzy-lexicon/v1, or None."""
+    if not text:
+        return None
+    for pat in _VAGUE_REAGENT_QUANTITY_PATTERNS:
+        m = pat.search(text)
+        if m is not None:
+            return m.group(0)
+    return None
+
+
+def assert_quantified_reagent_spec(text: str) -> None:
+    """Fail-closed guard rejecting unquantified reagent phrasing in sourcing intake."""
+    if not text or not text.strip():
+        raise ValueError("Reagent specification text must be non-empty.")
+    hit = detect_vague_reagent_quantity(text)
+    if hit is not None:
+        raise ValueError(
+            f"Unquantified reagent quantity {hit!r} rejected (fuzzy-lexicon/v1 fail-closed); "
+            "specify explicit mass/volume units before sourcing."
+        )
