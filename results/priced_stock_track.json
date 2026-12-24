@@ -1,0 +1,103 @@
+{
+  "by_split": {
+    "paroutes_n1": {
+      "distinct_stocked_unpriced_leaves": 85,
+      "n_targets": 80,
+      "solved_count": 28,
+      "str_solve_rate": 0.35
+    },
+    "paroutes_n5": {
+      "distinct_stocked_unpriced_leaves": 107,
+      "n_targets": 80,
+      "solved_count": 35,
+      "str_solve_rate": 0.4375
+    },
+    "synplanner_sascore": {
+      "distinct_stocked_unpriced_leaves": 25,
+      "n_targets": 80,
+      "solved_count": 9,
+      "str_solve_rate": 0.1125
+    }
+  },
+  "currency": "USD",
+  "distinct_open_stocked_leaves": 210,
+  "distinct_open_stocked_unpriced_leaves": 210,
+  "distinct_priced_leaves": 0,
+  "distinct_solved_leaves": 211,
+  "method": "retro_star_max5_leakage_free",
+  "n_targets": 240,
+  "note": "No priced catalog was available: every free source integrated here publishes no prices, so a priced solve rate is not computable from open data (priced_solve_rate_computable = false). Published instead is the leaf-level procurement number: how many distinct leaves of solved routes are stocked but carry no listed price. No price is invented (price_inventions = 0).",
+  "open_stock": {
+    "by_split": {
+      "paroutes_n1": {
+        "currency": "USD",
+        "distinct_stocked_unpriced_leaves": 85,
+        "mean_priced_completeness": 0.0,
+        "median_leaf_cost_lower_bound": null,
+        "n_targets": 80,
+        "price_inventions": 0,
+        "priced_solve_rate": 0.0,
+        "priced_solve_rate_among_solved": 0.0,
+        "priced_solved": 0,
+        "solve_rate": 0.35,
+        "solved_count": 28,
+        "solved_mean_priced_completeness": 0.0
+      },
+      "paroutes_n5": {
+        "currency": "USD",
+        "distinct_stocked_unpriced_leaves": 107,
+        "mean_priced_completeness": 0.0,
+        "median_leaf_cost_lower_bound": null,
+        "n_targets": 80,
+        "price_inventions": 0,
+        "priced_solve_rate": 0.0,
+        "priced_solve_rate_among_solved": 0.0,
+        "priced_solved": 0,
+        "solve_rate": 0.4375,
+        "solved_count": 35,
+        "solved_mean_priced_completeness": 0.0
+      },
+      "synplanner_sascore": {
+        "currency": "USD",
+        "distinct_stocked_unpriced_leaves": 25,
+        "mean_priced_completeness": 0.0,
+        "median_leaf_cost_lower_bound": null,
+        "n_targets": 80,
+        "price_inventions": 0,
+        "priced_solve_rate": 0.0,
+        "priced_solve_rate_among_solved": 0.0,
+        "priced_solved": 0,
+        "solve_rate": 0.1125,
+        "solved_count": 9,
+        "solved_mean_priced_completeness": 0.0
+      }
+    },
+    "currency": "USD",
+    "distinct_stocked_unpriced_leaves": 210,
+    "mean_priced_completeness": 0.0,
+    "median_leaf_cost_lower_bound": null,
+    "n_targets": 240,
+    "price_inventions": 0,
+    "priced_solve_rate": 0.0,
+    "priced_solve_rate_among_solved": 0.0,
+    "priced_solved": 0,
+    "solve_rate": 0.3,
+    "solved_count": 72,
+    "solved_mean_priced_completeness": 0.0
+  },
+  "open_stock_splits": [
+    "paroutes_n1",
+    "paroutes_n5",
+    "synplanner_sascore"
+  ],
+  "price_inventions": 0,
+  "priced_catalog_available": false,
+  "priced_coverage_of_distinct_leaves": 0.0,
+  "priced_solve_rate_computable": false,
+  "priced_stock_file": null,
+  "priced_stock_sha256": null,
+  "route_dump": "data/route_dump.jsonl",
+  "route_dump_sha256": "5f6102d938da8f2589ea150c2b814d1b2358d63c11d48e9ba6a34dcc55fce750",
+  "solved_count": 72,
+  "str_solve_rate": 0.3
+}

@@ -28,6 +28,7 @@
       "forward_lookup_fail_rate": 0.0
     }
   },
-  "note": "Tier-0 gates on PaRoutes reference routes (forward_lookup skipped: no reaction index committed). STR-vs-Tier-0 on planner-solved routes needs the solved-route dumps and the indexed corpus.",
-  "n_routes": 3000
+  "note": "Tier-0 gates on PaRoutes literature reference routes (forward_lookup skipped: no reaction index passed). These are hand-curated routes, not planner output; see results/tier0_planner_routes.json for the planner's own solved routes on the STR denominator.",
+  "n_routes": 3000,
+  "n_per_dataset_requested": 1500
 }

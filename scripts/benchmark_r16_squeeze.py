@@ -3,9 +3,16 @@
 
 Measures Before (`origin/main` baseline algorithms) vs After (`FastStockCatalog` +
 `evaluate_routes_chance_constrained` NumPy SIMD / PyTorch tensor engine):
-1. 10,000-precursor multi-vendor stock lookup (`eMolecules`, `Enamine`, `Mcule`, `ZINC`)
-   across SQLite and delimited catalogs (`queries/sec`, `us/query`, Pareto SKU pruning ratio,
-   and 100.0% exact match/price/MOQ/lead-time parity).
+1. 10,000-precursor multi-vendor stock lookup across SQLite and delimited catalogs
+   (`queries/sec`, `us/query`, Pareto SKU pruning ratio, and 100.0% exact match/price/MOQ/
+   lead-time parity).
+
+This is a throughput and parity benchmark, not a pricing result. The multi-vendor catalog it
+measures against is generated locally: every price, pack tier, lead time and catalog ID is an
+RNG draw from a fixed seed, and the four vendors (`SynthVendor-A..D`) are synthetic placeholders
+that deliberately share no name, `source_id` or domain with any real supplier. The receipt
+records this as `price_provenance = "synthetic_rng"`. The measured speedups and float parity do
+not depend on the prices being real, but no number here may be read as a catalog price.
 2. `[N_routes, M=512]` stochastic step-yield & vendor lead-time rollout throughput
    (`routes/sec`, `world_evals/sec`, `ms/batch`, and `< 1e-11` float parity).
 3. 240-scenario make-vs-buy robot synthesis campaign decision benchmark against a 20,000-world
@@ -61,12 +68,21 @@ from buyormake.stock import LocalStockBackend  # noqa: E402
 
 DEFAULT_OUT_JSON = REPO_ROOT / "results" / "r16_buyormake_squeeze.json"
 
+#: Synthetic benchmark vendors: (vendor_name, source_id, catalog_id_prefix, source_url_prefix).
+#: These are RNG-priced placeholders. The names and `source_id`s must stay absent from
+#: `buyormake.sources.SOURCE_BY_ID` and the URLs non-resolving, so a catalog emitted here can
+#: never be mistaken for a real priced stock file (see `PRICE_PROVENANCE`).
 VENDORS = (
-    ("eMolecules", "emolecules", "https://downloads.emolecules.com/free/"),
-    ("Enamine", "enamine_bb", "https://enamine.net/building-blocks/"),
-    ("Mcule", "mcule", "https://mcule.com/database/"),
-    ("ZINC", "zinc20", "https://zinc20.docking.org/substances/"),
+    ("SynthVendor-A", "synthvendor_a", "SVA", "https://example.org/synthvendor-a/"),
+    ("SynthVendor-B", "synthvendor_b", "SVB", "https://example.org/synthvendor-b/"),
+    ("SynthVendor-C", "synthvendor_c", "SVC", "https://example.org/synthvendor-c/"),
+    ("SynthVendor-D", "synthvendor_d", "SVD", "https://example.org/synthvendor-d/"),
 )
+
+#: Marker written into the generated catalog metadata and the committed receipt. Every price in
+#: this benchmark is drawn from `random.Random(CATALOG_SEED)`, never read from a vendor.
+PRICE_PROVENANCE = "synthetic_rng"
+CATALOG_SEED = 20261129
 
 PACK_TIERS: tuple[tuple[float, str, float], ...] = (
     (100.0, "mg", 0.10),
@@ -258,9 +274,15 @@ def _write_multivendor_catalogs(
     building_blocks: list[str],
     sqlite_path: Path,
     tsv_path: Path,
-    seed: int = 20261129,
+    seed: int = CATALOG_SEED,
 ) -> dict[str, Any]:
-    """Write identical multi-vendor (`eMolecules`, `Enamine`, `Mcule`, `ZINC`) SQLite & TSV catalogs."""
+    """Write identical synthetic multi-vendor (`SynthVendor-A..D`) SQLite & TSV catalogs.
+
+    Every price, pack tier, lead time, catalog ID and URL is generated from ``seed``; none is a
+    listed vendor price. The returned metadata carries ``price_provenance`` so any receipt built
+    from these catalogs declares that, and the rows use unregistered `source_id`s and
+    non-resolving URLs so the file cannot pass as a real priced stock catalog.
+    """
     rng = random.Random(seed)
     conn = sqlite3.connect(str(sqlite_path))
     conn.execute(
@@ -310,7 +332,7 @@ def _write_multivendor_catalogs(
         force_all_oos = (mol_idx > 20) and (mol_idx % 40 == 0)
         base_ppg = rng.uniform(0.4, 35.0)
 
-        for v_idx, (vendor_name, src_id, base_url) in enumerate(VENDORS):
+        for v_idx, (vendor_name, src_id, cat_prefix, base_url) in enumerate(VENDORS):
             vendor_mult = 0.85 + 0.18 * v_idx + rng.uniform(-0.08, 0.15)
             lead_days = [2, 5, 4, 7][v_idx] + rng.randint(0, 2)
             # Each vendor lists 3 pack tiers per building block (~12 offers per compound = ~30,000 offers)
@@ -321,7 +343,7 @@ def _write_multivendor_catalogs(
                 bulk_factor = (p_grams ** -0.22) * (1.35 if (v_idx == 2 and t_i == 1) else 1.0)
                 pack_price = round(max(1.50, base_ppg * vendor_mult * bulk_factor * p_grams), 2)
                 in_stock_int = 0 if force_all_oos else (0 if (v_idx == 3 and t_i == 3 and mol_idx % 9 == 0) else 1)
-                cat_id = f"{vendor_name[:2].upper()}-{mol_idx:05d}-{t_i}"
+                cat_id = f"{cat_prefix}-{mol_idx:05d}-{t_i}"
                 url = f"{base_url}{cat_id}"
                 sql_rows.append(
                     (
@@ -362,6 +384,8 @@ def _write_multivendor_catalogs(
         "n_unique_compounds": len(building_blocks),
         "n_total_offers": len(sql_rows),
         "vendors": [v[0] for v in VENDORS],
+        "price_provenance": PRICE_PROVENANCE,
+        "price_rng_seed": seed,
     }
 
 
@@ -1042,7 +1066,7 @@ def run_benchmark(out_json: Path = DEFAULT_OUT_JSON) -> dict[str, Any]:
         tsv_path = tmp_dir / "multivendor_stock.tsv"
 
         bbs = _generate_building_block_library(2500)
-        _write_multivendor_catalogs(bbs, sqlite_path, tsv_path)
+        catalog_meta = _write_multivendor_catalogs(bbs, sqlite_path, tsv_path)
         queries_10k = _build_10k_query_workload(bbs, n_queries=10000)
 
         # 1. Build FastStockCatalog (time index compilation)
@@ -1287,8 +1311,21 @@ def run_benchmark(out_json: Path = DEFAULT_OUT_JSON) -> dict[str, Any]:
                 "numpy": np.__version__,
                 "rdkit": Chem.rdBase.rdkitVersion,
             },
+            # Every price in the measured catalog is an RNG draw, not a listed vendor price.
+            # Throughput and parity are real; the prices they are measured over are not.
+            "price_provenance": catalog_meta["price_provenance"],
+            "price_rng_seed": catalog_meta["price_rng_seed"],
+            "price_provenance_note": (
+                "All catalog prices, pack tiers, lead times, catalog IDs and URLs in this "
+                "benchmark are generated from price_rng_seed; the vendors are synthetic "
+                "placeholders and no row carries a real listed catalog price. Throughput, "
+                "speedup and float-parity numbers are measured and do not depend on the "
+                "prices being real."
+            ),
             "stock_index_benchmark_10k": {
                 "n_queries": n_q,
+                "price_provenance": catalog_meta["price_provenance"],
+                "price_rng_seed": catalog_meta["price_rng_seed"],
                 "catalog_unique_compounds": fast_cat.num_compounds,
                 "catalog_total_offers": fast_cat.num_offers,
                 "catalog_priced_mass_offers": fast_cat.num_priced_mass_offers,
