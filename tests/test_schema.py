@@ -196,3 +196,23 @@ def test_route_and_quantity_models() -> None:
             est_cost_method="leaf sum",
             est_cost_complete=False,
         )
+
+
+def test_vague_reagent_quantity_guard_aligned_with_fuzzy_lexicon_v1() -> None:
+    from buyormake.schema import assert_quantified_reagent_spec, detect_vague_reagent_quantity
+
+    for vague in (
+        "Add a splash of EtOH",
+        "Add a pinch of NaCl",
+        "Add a catalytic amount of Pd(PPh3)4",
+        "Add slight excess of base",
+        "Add a spatula tip of reagent",
+        "Top up water q.s. to 10 mL",
+        "Add buffer as needed",
+    ):
+        assert detect_vague_reagent_quantity(vague) is not None, f"Missed vague term: {vague}"
+        with pytest.raises(ValueError, match="fuzzy-lexicon/v1"):
+            assert_quantified_reagent_spec(vague)
+
+    assert detect_vague_reagent_quantity("Purchase 25.0 g anhydrous K2CO3 (99.5%)") is None
+    assert_quantified_reagent_spec("Purchase 25.0 g anhydrous K2CO3 (99.5%)")
