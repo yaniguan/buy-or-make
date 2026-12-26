@@ -221,6 +221,74 @@ def compare_stock_configs(
     }
 
 
+def open_data_only_report(
+    targets: Iterable[TargetRoute],
+    open_stock: Union[StockLike, SplitStocks],
+    *,
+    currency: str = "USD",
+) -> dict:
+    """Leaf-level procurement report for when no priced catalog exists (issue #47 kill criterion).
+
+    Every free source this repository integrates is price-free by construction, so for an
+    open-data-only run there is nothing to divide by: a priced solve rate is *not computable*,
+    which is not the same as being zero. This deliberately omits ``priced_solve_rate`` rather
+    than publishing a misreadable ``0.0`` and instead reports the actionable number -- how many
+    distinct leaves of solved routes are stocked but carry no listed price.
+
+    ``priced_coverage_of_distinct_leaves`` is the figure the kill criterion thresholds at ~10%;
+    with a price-free stock it is exactly ``0.0``.
+    """
+    targets = list(targets)
+    open_cfg = priced_track_report(targets, open_stock, currency=currency)
+    lookup = _resolver(open_stock)
+
+    stocked: set[str] = set()
+    distinct_leaves: set[str] = set()
+    priced_leaves: set[str] = set()
+    for t in targets:
+        if not t.solved or t.route is None:
+            continue
+        for leaf in t.route.leaves:
+            k = _leaf_inchikey(leaf)
+            if k is None:
+                continue
+            distinct_leaves.add(k)
+            offers = lookup(t.split, k)
+            if offers:
+                stocked.add(k)
+                # Measured, not assumed: if the "open" stock ever did carry listed prices this
+                # would be non-zero and the kill criterion would not apply.
+                if _priced(offers, currency):
+                    priced_leaves.add(k)
+
+    return {
+        "priced_catalog_available": False,
+        "priced_solve_rate_computable": False,
+        "currency": currency,
+        "n_targets": open_cfg["n_targets"],
+        "solved_count": open_cfg["solved_count"],
+        "str_solve_rate": open_cfg["solve_rate"],
+        "distinct_solved_leaves": len(distinct_leaves),
+        "distinct_open_stocked_leaves": len(stocked),
+        "distinct_open_stocked_unpriced_leaves": len(stocked - priced_leaves),
+        "distinct_priced_leaves": len(priced_leaves),
+        "priced_coverage_of_distinct_leaves": (
+            round(len(priced_leaves) / len(distinct_leaves), 4) if distinct_leaves else 0.0
+        ),
+        "price_inventions": open_cfg["price_inventions"],
+        "open_stock": open_cfg,
+        "by_split": {
+            sp: {
+                "n_targets": v["n_targets"],
+                "solved_count": v["solved_count"],
+                "str_solve_rate": v["solve_rate"],
+                "distinct_stocked_unpriced_leaves": v["distinct_stocked_unpriced_leaves"],
+            }
+            for sp, v in open_cfg["by_split"].items()
+        },
+    }
+
+
 def load_route_dump(path: Union[str, Path], method: Optional[str] = None) -> list[TargetRoute]:
     """Read a JSONL route dump written by ``scripts/benchmark_retrosynthesis.py --route-dump``."""
     out: list[TargetRoute] = []

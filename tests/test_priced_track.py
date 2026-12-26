@@ -13,6 +13,7 @@ from buyormake.priced_track import (
     TargetRoute,
     compare_stock_configs,
     load_route_dump,
+    open_data_only_report,
     priced_route_report,
     priced_track_report,
 )
@@ -187,3 +188,76 @@ def test_benchmark_route_dump_rescored_by_both_tracks(tmp_path):
     assert out == compare_stock_configs(
         bench._target_routes(records["retro_star_max5_leakage_free"]), OPEN, PRICED
     )
+
+
+# ---------------------------------------------------------------------------
+# Issue #47: no open source publishes prices, so a priced solve rate is not
+# computable from open data. Publish the leaf-level procurement number instead.
+# ---------------------------------------------------------------------------
+
+
+def test_open_data_only_report_omits_an_uncomputable_priced_rate():
+    targets = [
+        TargetRoute(split="paroutes_n1", target_smiles=ASPIRIN, route=_route(ASPIRIN, LEAVES)),
+        TargetRoute(split="paroutes_n1", target_smiles=ASPIRIN, route=None),
+    ]
+    rep = open_data_only_report(targets, OPEN)
+
+    assert rep["priced_catalog_available"] is False
+    assert rep["priced_solve_rate_computable"] is False
+    # A rate that cannot be measured must not be published as a number.
+    assert "priced_solve_rate" not in rep
+    assert rep["n_targets"] == 2
+    assert rep["solved_count"] == 1
+    assert rep["str_solve_rate"] == 0.5
+    # Both leaves of the one solved route are stocked, neither carries a listed price.
+    assert rep["distinct_solved_leaves"] == 2
+    assert rep["distinct_open_stocked_leaves"] == 2
+    assert rep["distinct_open_stocked_unpriced_leaves"] == 2
+    assert rep["distinct_priced_leaves"] == 0
+    assert rep["priced_coverage_of_distinct_leaves"] == 0.0
+    assert rep["price_inventions"] == 0
+    assert rep["by_split"]["paroutes_n1"]["n_targets"] == 2
+
+
+def test_open_data_only_report_measures_coverage_rather_than_assuming_zero():
+    """If the stock did carry listed prices, coverage is measured, not hardcoded to zero."""
+    half_priced = {_ik(LEAVES[0]): [_offer(LEAVES[0], 0.1)], _ik(LEAVES[1]): [_unpriced(LEAVES[1])]}
+    targets = [TargetRoute(split="s", target_smiles=ASPIRIN, route=_route(ASPIRIN, LEAVES))]
+    rep = open_data_only_report(targets, half_priced)
+    assert rep["distinct_priced_leaves"] == 1
+    assert rep["priced_coverage_of_distinct_leaves"] == 0.5
+    assert rep["distinct_open_stocked_unpriced_leaves"] == 1
+
+
+def test_open_data_only_report_unsolved_targets_contribute_no_leaves():
+    targets = [TargetRoute(split="s", target_smiles=ASPIRIN,
+                           route=_route(ASPIRIN, LEAVES, purchasable=[True, False]))]
+    rep = open_data_only_report(targets, OPEN)
+    assert rep["solved_count"] == 0
+    assert rep["distinct_solved_leaves"] == 0
+    assert rep["distinct_open_stocked_unpriced_leaves"] == 0
+
+
+def test_committed_priced_track_receipt():
+    """`results/priced_stock_track.json` must cover all 240 targets and invent no price."""
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "results" / "priced_stock_track.json"
+    assert path.exists(), (
+        "Missing results/priced_stock_track.json; run scripts/priced_track_report.py"
+    )
+    d = json.loads(path.read_text())
+    assert d["method"] == "retro_star_max5_leakage_free"
+    assert d["n_targets"] == 240
+    assert d["price_inventions"] == 0
+    assert len(d["route_dump_sha256"]) == 64
+    if d["priced_solve_rate_computable"]:
+        assert d["priced_stock"]["priced_solve_rate"] <= d["str_solve_rate"]
+    else:
+        # Kill criterion: no licensed priced catalog, so the leaf-level procurement number is
+        # the deliverable and no priced rate may be published.
+        assert d["priced_catalog_available"] is False
+        assert "priced_solve_rate" not in d
+        assert d["priced_coverage_of_distinct_leaves"] < 0.10
+        assert d["distinct_open_stocked_unpriced_leaves"] > 0

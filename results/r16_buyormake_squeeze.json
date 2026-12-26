@@ -9,6 +9,9 @@
     "numpy": "2.4.6",
     "rdkit": "2026.03.5"
   },
+  "price_provenance": "synthetic_rng",
+  "price_rng_seed": 20261129,
+  "price_provenance_note": "All catalog prices, pack tiers, lead times, catalog IDs and URLs in this benchmark are generated from price_rng_seed; the vendors are synthetic placeholders and no row carries a real listed catalog price. Throughput, speedup and float-parity numbers are measured and do not depend on the prices being real.",
   "stock_index_benchmark_10k": {
     "n_queries": 10000,
     "catalog_unique_compounds": 2452,
@@ -17,10 +20,10 @@
     "pareto_frontier_surviving_offers": 11626,
     "pareto_dominated_skus_pruned_pct": 59.1,
     "vendors": [
-      "Enamine",
-      "Mcule",
-      "ZINC",
-      "eMolecules"
+      "SynthVendor-A",
+      "SynthVendor-B",
+      "SynthVendor-C",
+      "SynthVendor-D"
     ],
     "index_compile_ms": 2129.46,
     "before_sqlite_local_stock": {
@@ -63,7 +66,9 @@
       "queries_verified": 10000,
       "mismatches": 0,
       "parity_rate": 1.0
-    }
+    },
+    "price_provenance": "synthetic_rng",
+    "price_rng_seed": 20261129
   },
   "stochastic_route_rollout_benchmark": {
     "n_routes_64": {

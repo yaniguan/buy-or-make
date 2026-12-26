@@ -614,7 +614,12 @@ def test_r16_squeeze_json_receipt_schema_and_metrics() -> None:
 
     s10k = rep["stock_index_benchmark_10k"]
     assert s10k["n_queries"] == 10000
-    assert set(s10k["vendors"]) == {"Enamine", "Mcule", "ZINC", "eMolecules"}
+    assert set(s10k["vendors"]) == {
+        "SynthVendor-A",
+        "SynthVendor-B",
+        "SynthVendor-C",
+        "SynthVendor-D",
+    }
     assert s10k["exact_match_and_price_parity"]["queries_verified"] == 10000
     assert s10k["exact_match_and_price_parity"]["mismatches"] == 0
     assert s10k["exact_match_and_price_parity"]["parity_rate"] == 1.0
@@ -632,3 +637,107 @@ def test_r16_squeeze_json_receipt_schema_and_metrics() -> None:
     assert dec["chance_constrained_m512_decision_accuracy"] >= 0.90
     assert dec["chance_constrained_m512_decision_accuracy"] > dec["naive_nominal_decision_accuracy"] + 0.70
     assert dec["chance_constrained_m512_doomed_step1_launch_rate"] <= 0.08
+
+
+# ---------------------------------------------------------------------------
+# Issue #48: the R16 catalog is RNG-priced; it must never pass as a real one.
+# ---------------------------------------------------------------------------
+
+
+def _load_r16_script():
+    """Import `scripts/benchmark_r16_squeeze.py` without executing its `__main__` block."""
+    import importlib.util
+
+    path = REPO_ROOT / "scripts" / "benchmark_r16_squeeze.py"
+    spec = importlib.util.spec_from_file_location("benchmark_r16_squeeze", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_r16_generated_catalog_never_pairs_registered_source_with_listed_catalog(
+    tmp_path: Path,
+) -> None:
+    """A generated row claiming `listed_catalog` must not be attributed to a registered source.
+
+    `price_basis="listed_catalog"` is the schema's assertion that a real listed price exists
+    (`buyormake/schema.py`), so an RNG-priced row must never also carry a `source_id` from
+    `buyormake.sources.SOURCE_BY_ID`, a real vendor name, or a resolving vendor URL.
+    """
+    from buyormake.sources import SOURCE_BY_ID
+
+    r16 = _load_r16_script()
+    bbs = ["CCO", "c1ccccc1", "CC(=O)O", "CCN", "OCC(O)CO"]
+    sqlite_path, tsv_path = tmp_path / "stock.sqlite", tmp_path / "stock.tsv"
+    meta = r16._write_multivendor_catalogs(bbs, sqlite_path, tsv_path)
+
+    assert meta["price_provenance"] == "synthetic_rng"
+    assert meta["price_rng_seed"] == r16.CATALOG_SEED
+
+    conn = sqlite3.connect(str(sqlite_path))
+    try:
+        rows = conn.execute(
+            "SELECT vendor, source_id, source_url, price_basis FROM stock"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert rows, "generator wrote no catalog rows"
+
+    for vendor, source_id, source_url, price_basis in rows:
+        if price_basis == "listed_catalog":
+            assert source_id not in SOURCE_BY_ID, (
+                f"generated row claims listed_catalog under registered source {source_id!r}"
+            )
+        assert source_url.startswith("https://example.org/"), (
+            f"generated row points at a resolving domain: {source_url!r}"
+        )
+        assert vendor.startswith("SynthVendor-"), f"generated row names vendor {vendor!r}"
+
+    # The TSV catalog is written from the same rows and must agree.
+    tsv_lines = tsv_path.read_text(encoding="utf-8").splitlines()
+    header = tsv_lines[0].split("\t")
+    for line in tsv_lines[1:]:
+        rec = dict(zip(header, line.split("\t")))
+        if rec["price_basis"] == "listed_catalog":
+            assert rec["source_id"] not in SOURCE_BY_ID
+        assert rec["vendor"].startswith("SynthVendor-")
+
+
+def test_r16_synthetic_vendors_are_unregistered_and_non_resolving() -> None:
+    """`VENDORS` must stay disjoint from the real source registry."""
+    from buyormake.sources import SOURCE_BY_ID
+
+    r16 = _load_r16_script()
+    assert r16.PRICE_PROVENANCE == "synthetic_rng"
+    prefixes = set()
+    for vendor_name, source_id, cat_prefix, base_url in r16.VENDORS:
+        assert source_id not in SOURCE_BY_ID
+        assert vendor_name.startswith("SynthVendor-")
+        assert base_url.startswith("https://example.org/")
+        prefixes.add(cat_prefix)
+    # Distinct catalog-ID prefixes, so no two vendors mint the same catalog ID.
+    assert len(prefixes) == len(r16.VENDORS)
+
+
+def test_r16_receipt_declares_synthetic_price_provenance() -> None:
+    """Any committed receipt reporting priced offers must declare where those prices came from."""
+    from buyormake.sources import SOURCE_BY_ID
+
+    rep = json.loads(R16_JSON.read_text(encoding="utf-8"))
+    s10k = rep["stock_index_benchmark_10k"]
+    assert s10k["catalog_priced_mass_offers"] > 0
+
+    # Provenance is declared both at the top level and beside the priced-offer counts.
+    assert rep["price_provenance"] == "synthetic_rng"
+    assert s10k["price_provenance"] == "synthetic_rng"
+    assert isinstance(rep["price_rng_seed"], int)
+    assert "generated from price_rng_seed" in rep["price_provenance_note"]
+
+    # No real vendor name or registered source_id anywhere in the receipt.
+    blob = json.dumps(rep)
+    for banned in ("eMolecules", "Enamine", "Mcule", "ZINC", "emolecules.com", "enamine.net",
+                   "mcule.com", "zinc20", "docking.org"):
+        assert banned not in blob, f"receipt still attributes generated prices to {banned!r}"
+    for source_id in SOURCE_BY_ID:
+        assert f'"{source_id}"' not in blob, f"receipt reuses registered source_id {source_id!r}"

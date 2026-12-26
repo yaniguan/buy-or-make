@@ -223,6 +223,47 @@ Measured offline on CPU (`Python 3.11.15`, `RDKit 2026.03.4`, seed `20261127`) v
 | `model.ckpt-10654.as_numpy.json.gz` (`scscore_weights`) | `MIT` | 6,178,760 | `fa90bd552307b2efd05eb1e53033bc9eadadfd5bdca682e541040982af99536b` |
 <!-- BENCHMARK_TABLE_END -->
 
+<!-- VALIDITY_PRICED_TRACKS_START -->
+
+Both tracks re-score the **same** route dump from the headline method (`retro_star_max5_leakage_free`) over all **240** evaluated targets, so every rate below shares the stock-termination rate's denominator. The planner is not re-run.
+
+#### Tier-0 Route Validity on Planner-Solved Routes (`n = 240`)
+
+Scored via [`scripts/tier0_reference_routes.py`](scripts/tier0_reference_routes.py) `--route-dump ... --reaction-index ...` -> [`results/tier0_planner_routes.json`](results/tier0_planner_routes.json). The `forward_lookup` gate ran against the leakage-free held-out reaction index (`skipped_forward_lookup = 0`).
+
+| Metric | Overall | `PaRoutes n1` | `PaRoutes n5` | `SynPlanner` |
+|---|---:|---:|---:|---:|
+| Stock-termination rate (STR) | 30.0% | 35.0% | 43.8% | 11.2% |
+| **Tier-0-valid solve rate** (`balance` + `chemoselectivity`) | 27.1% | 32.5% | 38.8% | 10.0% |
+| STR minus Tier-0-valid solve rate | 2.9% | 2.5% | 5.0% | 1.2% |
+| Tier-0-valid solve rate incl. `forward_lookup` (strict) | 0.0% | 0.0% | 0.0% | 0.0% |
+| `balance` failure rate (of solved routes) | 9.7% | 7.1% | 11.4% | 11.1% |
+| `chemoselectivity` failure rate (of solved routes) | 0.0% | 0.0% | 0.0% | 0.0% |
+| `forward_lookup` failure rate (of solved routes) | 100.0% | 100.0% | 100.0% | 100.0% |
+
+A `forward_lookup` failure means no reaction in the deliberately held-out index records that reactant set yielding that product. That is a corpus miss, not a demonstrated chemical error, so it is reported separately and never folded into the headline Tier-0-valid rate.
+
+#### Priced-Stock Track (`n = 240`)
+
+Scored via [`scripts/priced_track_report.py`](scripts/priced_track_report.py) -> [`results/priced_stock_track.json`](results/priced_stock_track.json).
+
+**No priced solve rate is published, because none is computable from open data.** Every free source integrated here (PubChem Chemical Vendors, eMolecules free, Mcule free, ZINC, Enamine Open Structure Data) publishes availability but no prices, and no price is invented to fill the gap (`price_inventions = 0`). Reporting `0.0%` would read as a measurement; the deliverable is therefore the leaf-level procurement number: how many distinct leaves of stock-terminated routes are purchasable but carry no listed price.
+
+| Metric | Value |
+|---|---:|
+| Stock-termination rate (STR) | 30.0% |
+| Priced solve rate | not computable from open data |
+| Distinct leaves of solved routes | 211 |
+| Distinct leaves purchasable in open stock | 210 |
+| **Distinct purchasable leaves with no listed price** | 210 |
+| Distinct leaves with a listed price | 0 |
+| Priced coverage of distinct leaves | 0.0% |
+| Prices invented | 0 |
+
+Route dump SHA-256: `5f6102d938da8f2589ea150c2b814d1b2358d63c11d48e9ba6a34dcc55fce750`.
+
+<!-- VALIDITY_PRICED_TRACKS_END -->
+
 ## Demo coverage and CPU runtime
 
 Measured from an actual run of [`examples/demo.py`](examples/demo.py) on `2026-11-22` (20 candidates: 6 common drugs, 6 reagents/building blocks, 6 hand-drawn analogs, 2 invalid SMILES; 2 of the 6 analogs are listed directly by PubChem vendors, and 3 are 1-step makeable via atom-conserved acyclic SMARTS disconnections) using live PubChem PUG-REST/PUG-View + RDKit SAscore + NumPy SCScore + built-in 2-step template fallback:
